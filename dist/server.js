@@ -174,9 +174,23 @@ function take(player, gapMs) {
   lastUse.set(player.id, now);
   return true;
 }
+var retries = /* @__PURE__ */ new Map();
 async function refresh(player) {
   if (!KEY) return update(player, { status: "off" });
-  if (!take(player, 3e3)) return;
+  if (!take(player, 3e3)) {
+    if (!busy.has(player.id) && !retries.has(player.id)) {
+      const wait = Math.max(0, 3e3 - (Date.now() - (lastUse.get(player.id) ?? 0)));
+      update(player, { busy: true });
+      retries.set(
+        player.id,
+        setTimeout(() => {
+          retries.delete(player.id);
+          if (cards.has(player.id)) void refresh(player);
+        }, wait)
+      );
+    }
+    return;
+  }
   const name = nameOf(player);
   update(player, { name, busy: true, error: null });
   try {
@@ -185,7 +199,7 @@ async function refresh(player) {
     update(player, {
       status: !s.voted ? "vote" : s.claimed ? "claimed" : "ready",
       votedAgoMs: ago(s.votedAt),
-      nextVoteMs: left(s.nextVoteAt),
+      nextVoteMs: left(s.claimed ? s.claimableAt ?? s.nextVoteAt : s.nextVoteAt),
       busy: false
     });
   } catch (error) {
@@ -199,12 +213,12 @@ async function claimFor(player) {
   if (!take(player, 1e3)) return;
   const name = nameOf(player);
   update(player, { busy: true, error: null });
+  let recheck = false;
   try {
     const result = await claim(name);
     if (!result.claimed) {
-      busy.delete(player.id);
-      lastUse.delete(player.id);
-      return void refresh(player);
+      recheck = true;
+      return;
     }
     const event = { player, name, votedAt: result.votedAt ?? null };
     log(`Vote reward for #${player.id} ${name}`);
@@ -215,6 +229,10 @@ async function claimFor(player) {
     update(player, { status: "error", error: failText(error), busy: false });
   } finally {
     busy.delete(player.id);
+    if (recheck) {
+      lastUse.delete(player.id);
+      void refresh(player);
+    }
   }
 }
 function openCard(player) {
@@ -246,7 +264,7 @@ async function chatVote(player) {
     if (!state.voted) {
       return tell(player, `Vote for us at ${config.voteUrl} and enter "${name}" as your in-game name, then type /${config.command} again.`);
     }
-    if (state.claimed) return tell(player, `You already got the reward for your last vote. You can vote again ${until(state.nextVoteAt)}.`);
+    if (state.claimed) return tell(player, `You already got a reward today. Try again ${until(state.claimableAt ?? state.nextVoteAt)}.`);
     const result = await claim(name);
     if (!result.claimed) {
       return tell(player, result.reason === "alreadyClaimed" ? "This vote was already rewarded." : `No vote found for "${name}". Vote at ${config.voteUrl}.`);
@@ -287,6 +305,8 @@ Events.on("playerDisconnected", (...args) => {
   busy.delete(player.id);
   lastUse.delete(player.id);
   cards.delete(player.id);
+  clearTimeout(retries.get(player.id));
+  retries.delete(player.id);
 });
 Events.on("consoleCommand", (...args) => {
   const [command, rest] = args;

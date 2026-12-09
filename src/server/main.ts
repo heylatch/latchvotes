@@ -44,8 +44,11 @@ const DEFAULTS: Config = {
 export interface CheckResult {
   voted: boolean
   votedAt: string | null
+  // true when this vote was rewarded, or this name already got a reward in the last 24 hours
   claimed: boolean
   nextVoteAt: string | null
+  // when claimed is true because of an earlier reward: the time this vote can be rewarded
+  claimableAt?: string | null
 }
 export interface ClaimResult {
   claimed: boolean
@@ -228,9 +231,24 @@ function take(player: Player, gapMs: number): boolean {
   return true
 }
 
+const retries = new Map<number, ReturnType<typeof setTimeout>>()
 async function refresh(player: Player) {
   if (!KEY) return update(player, { status: 'off' })
-  if (!take(player, 3000)) return
+  if (!take(player, 3000)) {
+    // pressed again too soon: check once the gap is over, so the button never does nothing
+    if (!busy.has(player.id) && !retries.has(player.id)) {
+      const wait = Math.max(0, 3000 - (Date.now() - (lastUse.get(player.id) ?? 0)))
+      update(player, { busy: true })
+      retries.set(
+        player.id,
+        setTimeout(() => {
+          retries.delete(player.id)
+          if (cards.has(player.id)) void refresh(player)
+        }, wait)
+      )
+    }
+    return
+  }
   const name = nameOf(player)
   update(player, { name, busy: true, error: null })
   try {
@@ -239,7 +257,7 @@ async function refresh(player: Player) {
     update(player, {
       status: !s.voted ? 'vote' : s.claimed ? 'claimed' : 'ready',
       votedAgoMs: ago(s.votedAt),
-      nextVoteMs: left(s.nextVoteAt),
+      nextVoteMs: left(s.claimed ? (s.claimableAt ?? s.nextVoteAt) : s.nextVoteAt),
       busy: false,
     })
   } catch (error) {
@@ -254,13 +272,13 @@ async function claimFor(player: Player) {
   if (!take(player, 1000)) return
   const name = nameOf(player)
   update(player, { busy: true, error: null })
+  let recheck = false
   try {
     const result = await claim(name)
     if (!result.claimed) {
-      // no vote, or already rewarded: show whatever Latch says now
-      busy.delete(player.id)
-      lastUse.delete(player.id)
-      return void refresh(player)
+      // no vote, or already rewarded: show whatever Latch says now (after this request has let go of the guard)
+      recheck = true
+      return
     }
     const event: RewardEvent = { player, name, votedAt: result.votedAt ?? null }
     log(`Vote reward for #${player.id} ${name}`)
@@ -271,6 +289,10 @@ async function claimFor(player: Player) {
     update(player, { status: 'error', error: failText(error), busy: false })
   } finally {
     busy.delete(player.id)
+    if (recheck) {
+      lastUse.delete(player.id)
+      void refresh(player)
+    }
   }
 }
 
@@ -306,7 +328,7 @@ async function chatVote(player: Player) {
     if (!state.voted) {
       return tell(player, `Vote for us at ${config.voteUrl} and enter "${name}" as your in-game name, then type /${config.command} again.`)
     }
-    if (state.claimed) return tell(player, `You already got the reward for your last vote. You can vote again ${until(state.nextVoteAt)}.`)
+    if (state.claimed) return tell(player, `You already got a reward today. Try again ${until(state.claimableAt ?? state.nextVoteAt)}.`)
     const result = await claim(name)
     if (!result.claimed) {
       return tell(player, result.reason === 'alreadyClaimed' ? 'This vote was already rewarded.' : `No vote found for "${name}". Vote at ${config.voteUrl}.`)
@@ -350,6 +372,8 @@ Events.on('playerDisconnected', (...args: unknown[]) => {
   busy.delete(player.id)
   lastUse.delete(player.id)
   cards.delete(player.id)
+  clearTimeout(retries.get(player.id))
+  retries.delete(player.id)
 })
 
 // --- Server console: latchvotes [name] ---

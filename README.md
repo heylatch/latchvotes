@@ -9,7 +9,7 @@ scripts, so it works with any economy.
 - **One reward per vote.** Latch marks each vote as rewarded, so a vote can't be claimed twice, and a player name
   gets at most one reward a day.
 - **Your economy.** latchVotes fires a `latchVotes:reward` event; give money, items or XP from your own resource.
-- **Reminders.** Players with an unclaimed reward are reminded a few seconds after they join.
+- **Reminders.** Players with an unclaimed reward are reminded 30 seconds after they join (`joinDelaySeconds`).
 - **No database.** Latch keeps the votes; this resource only asks and marks.
 
 ![The vote card](docs/vote-card.png)
@@ -90,7 +90,7 @@ const votes = Imports.get('latchVotes')
 
 | Function | Returns |
 |---|---|
-| `check(name)` | `{ voted, votedAt, claimed, nextVoteAt }` for the last 24 hours. |
+| `check(name)` | `{ voted, votedAt, claimed, nextVoteAt, claimableAt }` for the last 24 hours. `claimed` is also true when the name already got a reward in the last 24 hours; `claimableAt` then says when this vote can be rewarded. |
 | `claim(name)` | `{ claimed: true, votedAt }`, or `{ claimed: false, reason: 'noVote' \| 'alreadyClaimed' }`. Marks the vote as rewarded. |
 | `voteUrl()` | The vote link from `config.json`. |
 
