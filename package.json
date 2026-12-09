@@ -47,6 +47,7 @@
     "category": "other",
     "ignore": [
       "config.json",
+      "config.example.json",
       "node_modules/**",
       "package-lock.json",
       "tsconfig*.json",

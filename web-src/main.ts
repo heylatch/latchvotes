@@ -332,7 +332,7 @@ if (!inGame) {
     const k = (e.target as HTMLElement).closest<HTMLElement>('[data-demo]')?.dataset.demo
     if (k) show(k)
   })
-  document.body.appendChild(bar)
+  if (!params.has('clean')) document.body.appendChild(bar)
   show(params.get('state') ?? 'vote')
 }
 void ticker
