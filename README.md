@@ -65,6 +65,10 @@ sends the link, and once the player has voted, `/vote` gives the reward.
 The name is the player's in-game name (`player.nickname`). If your server uses character names instead, call the
 API with your own name from your resource (below).
 
+A vote belongs to a name, not to a person. If players can join under any nickname, someone could take another
+player's name and claim their reward first. On servers with logins or characters, check and claim with a name your
+server has verified (for example the account or character name) through the server API below, instead of `/vote`.
+
 ## Configuration (`config.json`)
 
 | Key | Default | |
