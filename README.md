@@ -4,7 +4,7 @@ Vote rewards for Arcane MP servers listed on [latchMetrics](https://heylatch.app
 server once a day on its latchMetrics page, type `/vote` in game and get a reward that you hand out from your own
 scripts, so it works with any economy.
 
-- **A vote card.** `/vote` opens a small card with your vote link, a QR code to vote from a phone, the in-game name
+- **A vote card.** `/vote` opens a small card with your vote link, a QR code to vote from a phone, the name
   to enter, and a **Claim reward** button once the vote is in. After claiming it counts down to the next vote.
 - **One reward per vote.** Latch marks each vote as rewarded, so a vote can't be claimed twice, and a player name
   gets at most one reward a day.
@@ -33,10 +33,39 @@ scripts, so it works with any economy.
 
 3. Start the server. On the first start, `config.json` is written next to `package.json`. Set `voteUrl` to your
    server's latchMetrics page and restart the resource.
-4. Give the reward from your own resource (below).
+4. Tell latchVotes who each player is, with a name your server has verified ([below](#who-gets-the-reward)).
+   Rewards stay off until you do.
+5. Give the reward from your own resource ([below](#giving-the-reward)).
 
 Keep the key out of `config.json` and out of public repositories: anyone with it can mark your server's votes as
 rewarded. If it leaks, create a new key on your server page; the old one stops working at once.
+
+## Who gets the reward
+
+> [!IMPORTANT]
+> A vote belongs to a name, and the in-game nickname is whatever the player typed when joining. If rewards went by
+> nickname, anyone could join under another player's nickname and claim their reward. latchVotes therefore needs a
+> **verified name** from your account or character script, and gives no rewards until it has one.
+
+Pass a function that returns the player's verified name (the account or character name players enter on the vote
+page), or `null` while they are not signed in yet:
+
+```ts
+Imports.get('latchVotes').setNameResolver((player) => {
+  const account = Imports.get('my-accounts').accountOf(player)
+  return account ? account.username : null // null: the card asks the player to sign in first
+})
+```
+
+Or name an export in `config.json` instead, and latchVotes calls it with the player:
+
+```json
+{ "nameExport": "my-accounts.verifiedName" }
+```
+
+The function may return a promise. On servers with no logins at all you can fall back to nicknames with
+`"trustNickname": true`, knowing that anyone can take another player's reward that way; the console warns about it
+on every start.
 
 ## Giving the reward
 
@@ -53,21 +82,14 @@ The event fires once per vote, after Latch has marked the vote as rewarded.
 
 ## How players vote
 
-1. The player types `/vote`. The card opens with your vote link, a QR code and the in-game name to enter. Both can
+1. The player types `/vote`. The card opens with your vote link, a QR code and the name to enter. Both can
    be copied with one click.
 2. On your server's latchMetrics page they sign in to Latch (Discord, Google or email), click **Vote** and enter that
-   in-game name.
+   name.
 3. Back in game they press **I voted, check**, then **Claim reward**. The card shows when they can vote again.
 
 Esc or **Done** closes the card. With `"ui": false` in `config.json` everything happens in chat instead: `/vote`
 sends the link, and once the player has voted, `/vote` gives the reward.
-
-The name is the player's in-game name (`player.nickname`). If your server uses character names instead, call the
-API with your own name from your resource (below).
-
-A vote belongs to a name, not to a person. If players can join under any nickname, someone could take another
-player's name and claim their reward first. On servers with logins or characters, check and claim with a name your
-server has verified (for example the account or character name) through the server API below, instead of `/vote`.
 
 ## Configuration (`config.json`)
 
@@ -80,6 +102,8 @@ server has verified (for example the account or character name) through the serv
 | `askToVoteOnJoin` | `false` | Also invite players who haven't voted today. |
 | `ui` | `true` | Open the vote card. `false` uses chat messages only. |
 | `serverName` | `""` | Shown in the card title ("Vote for ..."). Empty shows "this server". |
+| `nameExport` | `""` | `"resource.export"`: a function in another resource that returns the player's verified name, or `null` while they are not signed in. See [Who gets the reward](#who-gets-the-reward). |
+| `trustNickname` | `false` | Without a resolver, reward by nickname. Anyone can join under another player's nickname and take their reward, so use this only on servers without logins. |
 | `reward` | `""` | What players get, shown in the card, e.g. `"500 coins and a vote crate"`. Text only; the actual reward is your event handler. |
 
 ## Server API
@@ -93,6 +117,7 @@ const votes = Imports.get('latchVotes')
 | `check(name)` | `{ voted, votedAt, claimed, nextVoteAt, claimableAt }` for the last 24 hours. `claimed` is also true when the name already got a reward in the last 24 hours; `claimableAt` then says when this vote can be rewarded. |
 | `claim(name)` | `{ claimed: true, votedAt }`, or `{ claimed: false, reason: 'noVote' \| 'alreadyClaimed' }`. Marks the vote as rewarded. |
 | `voteUrl()` | The vote link from `config.json`. |
+| `setNameResolver(fn)` | Sets the function that returns a player's verified name (or `null`). `/vote`, the card and the join reminder use it. Pass `null` to remove it. |
 
 If you call `claim` yourself, give the reward only when it returns `claimed: true`. `/vote` and the event are not
 needed then.

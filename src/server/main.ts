@@ -27,6 +27,10 @@ interface Config {
   ui: boolean
   serverName: string
   reward: string
+  // "resource.export": a function in another resource that returns the player's verified name (or null)
+  nameExport: string
+  // use the client-chosen nickname when no resolver is set (anyone can join under any nickname)
+  trustNickname: boolean
 }
 
 const DEFAULTS: Config = {
@@ -38,6 +42,8 @@ const DEFAULTS: Config = {
   ui: true,
   serverName: '',
   reward: '',
+  nameExport: '',
+  trustNickname: false,
 }
 
 // Answers from the Latch API.
@@ -104,6 +110,8 @@ function loadConfig(): Config {
       ui: raw.ui !== false,
       serverName: typeof raw.serverName === 'string' ? raw.serverName.trim().slice(0, 48) : '',
       reward: typeof raw.reward === 'string' ? raw.reward.trim().slice(0, 80) : '',
+      nameExport: typeof raw.nameExport === 'string' && /^[\w-]+\.[\w-]+$/.test(raw.nameExport.trim()) ? raw.nameExport.trim() : '',
+      trustNickname: raw.trustNickname === true,
     }
   } catch (error) {
     warn(`config.json is not valid JSON, using defaults: ${errText(error)}`)
@@ -148,12 +156,64 @@ export const claim = (name: string) => call<ClaimResult>('/claim', { method: 'PO
 // --- In game ---
 
 const isPlayer = (v: unknown): v is Player => !!v && typeof (v as Player).id === 'number'
-const nameOf = (player: Player) => {
+const nickname = (player: Player) => {
   try {
     return String(player.nickname ?? '').trim()
   } catch {
     return ''
   }
+}
+
+// --- Whose vote is it ---
+//
+// A vote belongs to a name. The nickname is chosen by the player when they join, so anyone could join under
+// someone else's nickname and take their reward. Rewards therefore need a verified name: a resolver from your
+// account or character script (setNameResolver or config.nameExport). Without one, rewards stay off unless
+// config.trustNickname is true.
+
+type NameResolver = (player: Player) => string | null | undefined | Promise<string | null | undefined>
+let resolver: NameResolver | null = null
+let exportWarned = false
+
+function configuredResolver(): NameResolver | null {
+  if (resolver) return resolver
+  if (!config.nameExport) return null
+  const [res, name] = config.nameExport.split('.') as [string, string]
+  try {
+    const fn = Exports.get(res, name)
+    if (typeof fn === 'function') return fn as NameResolver
+  } catch {}
+  if (!exportWarned) {
+    exportWarned = true
+    warn(`nameExport "${config.nameExport}" is not a function yet. Make sure the resource "${res}" is running and registers "${name}". Rewards wait until it does.`)
+  }
+  return null
+}
+
+// What a name lookup gives back: a name, "not signed in yet" (the resolver returned nothing) or "not set up".
+type Who = { name: string } | { signin: true } | { setup: true }
+
+async function whoIs(player: Player): Promise<Who> {
+  const fn = configuredResolver()
+  if (fn) {
+    try {
+      const value = await Promise.race([
+        Promise.resolve(fn(player)),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('the name resolver took longer than 3 seconds')), 3000)),
+      ])
+      const name = typeof value === 'string' ? value.trim().slice(0, 64) : ''
+      return name ? { name } : { signin: true }
+    } catch (error) {
+      warn(`Name resolver failed: ${errText(error)}`)
+      return { signin: true }
+    }
+  }
+  if (config.nameExport) return { setup: true }
+  if (config.trustNickname) {
+    const name = nickname(player)
+    return name ? { name } : { signin: true }
+  }
+  return { setup: true }
 }
 const tell = (player: Player, text: string) => {
   try {
@@ -169,7 +229,7 @@ const until = (iso: string | null) => {
 // --- The vote card (web/index.html, opened by dist/client.js) ---
 
 // What the card shows. The server works it out; the client only passes it to the page.
-type Status = 'loading' | 'vote' | 'ready' | 'claimed' | 'rewarded' | 'error' | 'off'
+type Status = 'loading' | 'vote' | 'ready' | 'claimed' | 'rewarded' | 'error' | 'off' | 'signin'
 interface CardState {
   status: Status
   name: string
@@ -196,7 +256,7 @@ const left = (iso: string | null | undefined) => (iso ? Math.max(0, Date.parse(i
 const cards = new Map<number, CardState>()
 const baseCard = (player: Player): CardState => ({
   status: KEY ? 'loading' : 'off',
-  name: nameOf(player),
+  name: '',
   serverName: config.serverName,
   voteUrl: config.voteUrl,
   reward: config.reward,
@@ -249,10 +309,13 @@ async function refresh(player: Player) {
     }
     return
   }
-  const name = nameOf(player)
-  update(player, { name, busy: true, error: null })
+  update(player, { busy: true, error: null })
   try {
-    if (!name) throw new Error('Your in-game name could not be read. Try again in a moment.')
+    const who = await whoIs(player)
+    if ('setup' in who) return update(player, { status: 'off', busy: false })
+    if ('signin' in who) return update(player, { status: 'signin', busy: false })
+    const name = who.name
+    update(player, { name })
     const s = await check(name)
     update(player, {
       status: !s.voted ? 'vote' : s.claimed ? 'claimed' : 'ready',
@@ -270,10 +333,13 @@ async function refresh(player: Player) {
 async function claimFor(player: Player) {
   if (!KEY) return update(player, { status: 'off' })
   if (!take(player, 1000)) return
-  const name = nameOf(player)
   update(player, { busy: true, error: null })
   let recheck = false
   try {
+    const who = await whoIs(player)
+    if ('setup' in who) return update(player, { status: 'off', busy: false })
+    if ('signin' in who) return update(player, { status: 'signin', busy: false })
+    const name = who.name
     const result = await claim(name)
     if (!result.claimed) {
       // no vote, or already rewarded: show whatever Latch says now (after this request has let go of the guard)
@@ -321,12 +387,14 @@ Events.onClient(NET.action, (player, raw) => {
 async function chatVote(player: Player) {
   if (!KEY) return tell(player, 'Vote rewards are not set up on this server yet.')
   if (!take(player, 10_000)) return
-  const name = nameOf(player)
   try {
-    if (!name) return tell(player, 'Your in-game name could not be read. Try again in a moment.')
+    const who = await whoIs(player)
+    if ('setup' in who) return tell(player, 'Vote rewards are not set up on this server yet.')
+    if ('signin' in who) return tell(player, `Sign in to your account on this server first, then type /${config.command} again.`)
+    const name = who.name
     const state = await check(name)
     if (!state.voted) {
-      return tell(player, `Vote for us at ${config.voteUrl} and enter "${name}" as your in-game name, then type /${config.command} again.`)
+      return tell(player, `Vote for us at ${config.voteUrl} and enter "${name}" as your name, then type /${config.command} again.`)
     }
     if (state.claimed) return tell(player, `You already got a reward today. Try again ${until(state.claimableAt ?? state.nextVoteAt)}.`)
     const result = await claim(name)
@@ -356,10 +424,10 @@ Events.on('playerConnect', (...args: unknown[]) => {
   const [player] = args as [Player]
   if (!KEY || !isPlayer(player) || (!config.remindOnJoin && !config.askToVoteOnJoin)) return
   setTimeout(async () => {
-    const name = nameOf(player)
-    if (!name) return
     try {
-      const state = await check(name)
+      const who = await whoIs(player)
+      if (!('name' in who)) return
+      const state = await check(who.name)
       if (state.voted && !state.claimed && config.remindOnJoin) tell(player, `You have a vote reward waiting. Type /${config.command} to get it.`)
       else if (!state.voted && config.askToVoteOnJoin) tell(player, `Enjoying the server? Vote for us at ${config.voteUrl} and type /${config.command} for a reward.`)
     } catch {}
@@ -394,5 +462,22 @@ Events.on('consoleCommand', (...args: unknown[]) => {
 Exports.register('check', (name: string) => check(String(name)))
 Exports.register('claim', (name: string) => claim(String(name)))
 Exports.register('voteUrl', () => config.voteUrl)
+// Other resources pass a function that returns the player's verified name, or null while they are not signed in.
+Exports.register('setNameResolver', (fn: unknown) => {
+  if (fn !== null && typeof fn !== 'function') return warn('setNameResolver needs a function (or null to remove it).')
+  resolver = (fn as NameResolver | null) ?? null
+  log(resolver ? 'Name resolver set. Rewards use verified names.' : 'Name resolver removed.')
+})
+
+if (KEY && !config.nameExport) {
+  setTimeout(() => {
+    if (resolver) return
+    if (config.trustNickname) {
+      warn('*** trustNickname is on: rewards go by nickname, and anyone can join under another player\'s nickname to take their reward. Use a name resolver instead (see the README). ***')
+    } else {
+      warn('*** Vote rewards are off: no name resolver is set. Call setNameResolver or set nameExport in config.json (see the README). ***')
+    }
+  }, 15_000)
+}
 
 log(`Ready. Players type /${config.command}${config.ui ? ' to open the vote card' : ''}; rewards fire the "${REWARD_EVENT}" event.`)

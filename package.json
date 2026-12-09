@@ -1,6 +1,6 @@
 {
   "name": "latchVotes",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "Vote rewards for Arcane MP servers listed on latchMetrics: players type /vote, vote on heylatch.app from the in-game card and get a reward from your own scripts.",
   "license": "MIT",
   "repository": {
@@ -38,7 +38,8 @@
     "exports": [
       "check",
       "claim",
-      "voteUrl"
+      "voteUrl",
+      "setNameResolver"
     ],
     "errorBehavior": "continue"
   },

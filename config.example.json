@@ -6,5 +6,7 @@
   "askToVoteOnJoin": false,
   "ui": true,
   "serverName": "Your Server",
+  "nameExport": "my-accounts.verifiedName",
+  "trustNickname": false,
   "reward": "500 coins and a vote crate"
 }

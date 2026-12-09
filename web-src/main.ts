@@ -3,7 +3,7 @@
 // states so the card can be previewed. Built by build.mjs into web/app.js.
 import qrcode from 'qrcode-generator'
 
-type Status = 'loading' | 'vote' | 'ready' | 'claimed' | 'rewarded' | 'error' | 'off'
+type Status = 'loading' | 'vote' | 'ready' | 'claimed' | 'rewarded' | 'error' | 'off' | 'signin'
 interface CardState {
   status: Status
   name: string
@@ -151,8 +151,11 @@ function body(s: CardState): string {
     case 'loading':
       return `<div class="loading" role="status">${I.spinner}<span>Checking your vote</span></div>`
     case 'off':
-      return `${hero('muted', I.alert, 'Votes are not set up yet', 'This server has not connected its vote key. Ask the staff to finish setting up latchVotes.')}
+      return `${hero('muted', I.alert, 'Votes are not set up yet', 'This server has not finished setting up latchVotes. Ask the staff to finish it.')}
         <div class="actions">${button('close', 'Close', { primary: true })}</div>`
+    case 'signin':
+      return `${hero('muted', I.alert, 'Sign in first', 'Vote rewards go to your account. Sign in on this server, then check again.')}
+        <div class="actions">${button('close', 'Close')}${button('check', 'Check again', { primary: true, busy: s.busy, busyText: 'Checking' })}</div>`
     case 'error':
       return `${hero('error', I.alert, 'Could not check your vote', esc(s.error ?? 'Try again in a minute.'))}
         <div class="actions">${button('close', 'Close')}${button('check', 'Try again', { primary: true, busy: s.busy, busyText: 'Checking' })}</div>`
@@ -179,8 +182,8 @@ function body(s: CardState): string {
           <ol class="steps">
             <li><span class="num">1</span><div><span class="step-title">Open the vote page</span>
               <div class="pill"><span class="mono truncate" title="${esc(s.voteUrl)}">${esc(shortUrl(s.voteUrl))}</span><button type="button" class="icon-btn" data-copy="${esc(s.voteUrl)}" aria-label="Copy the vote link">${I.copy}</button></div></div></li>
-            <li><span class="num">2</span><div><span class="step-title">Vote with this in-game name</span>
-              <div class="pill"><span class="mono truncate">${esc(s.name || '?')}</span><button type="button" class="icon-btn" data-copy="${esc(s.name)}" aria-label="Copy your in-game name">${I.copy}</button></div></div></li>
+            <li><span class="num">2</span><div><span class="step-title">Vote with this name</span>
+              <div class="pill"><span class="mono truncate">${esc(s.name || '?')}</span><button type="button" class="icon-btn" data-copy="${esc(s.name)}" aria-label="Copy your name">${I.copy}</button></div></div></li>
             <li><span class="num">3</span><div><span class="step-title">Come back and check</span><span class="step-text">Your reward is ready right after.</span></div></li>
           </ol>
         </div>
@@ -282,6 +285,7 @@ const DEMO: Record<string, Partial<CardState>> = {
   claimed: { status: 'claimed', votedAgoMs: 17 * 3600_000, nextVoteMs: 6 * 3600_000 + 42 * 60_000 },
   error: { status: 'error', error: 'Votes could not be checked right now. Try again in a minute.' },
   off: { status: 'off' },
+  signin: { status: 'signin' },
   loading: { status: 'loading' },
 }
 function demoState(key: string): CardState {
