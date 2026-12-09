@@ -3,5 +3,8 @@
   "voteUrl": "https://heylatch.app/metrics/your-server",
   "remindOnJoin": true,
   "joinDelaySeconds": 30,
-  "askToVoteOnJoin": false
+  "askToVoteOnJoin": false,
+  "ui": true,
+  "serverName": "Your Server",
+  "reward": "500 coins and a vote crate"
 }

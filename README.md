@@ -4,12 +4,15 @@ Vote rewards for Arcane MP servers listed on [latchMetrics](https://heylatch.app
 server once a day on its latchMetrics page, type `/vote` in game and get a reward that you hand out from your own
 scripts, so it works with any economy.
 
-- **One command.** `/vote` shows the vote link, or gives the reward when the player has voted.
+- **A vote card.** `/vote` opens a small card with your vote link, a QR code to vote from a phone, the in-game name
+  to enter, and a **Claim reward** button once the vote is in. After claiming it counts down to the next vote.
 - **One reward per vote.** Latch marks each vote as rewarded, so a vote can't be claimed twice, and a player name
   gets at most one reward a day.
 - **Your economy.** latchVotes fires a `latchVotes:reward` event; give money, items or XP from your own resource.
 - **Reminders.** Players with an unclaimed reward are reminded a few seconds after they join.
 - **No database.** Latch keeps the votes; this resource only asks and marks.
+
+![The vote card](docs/vote-card.png)
 
 ## Before you start
 
@@ -50,11 +53,14 @@ The event fires once per vote, after Latch has marked the vote as rewarded.
 
 ## How players vote
 
-1. The player types `/vote`. If they haven't voted in the last 24 hours, they get your vote link and the in-game
-   name to use.
+1. The player types `/vote`. The card opens with your vote link, a QR code and the in-game name to enter. Both can
+   be copied with one click.
 2. On your server's latchMetrics page they sign in to Latch (Discord, Google or email), click **Vote** and enter that
    in-game name.
-3. Back in game they type `/vote` again and get the reward.
+3. Back in game they press **I voted, check**, then **Claim reward**. The card shows when they can vote again.
+
+Esc or **Done** closes the card. With `"ui": false` in `config.json` everything happens in chat instead: `/vote`
+sends the link, and once the player has voted, `/vote` gives the reward.
 
 The name is the player's in-game name (`player.nickname`). If your server uses character names instead, call the
 API with your own name from your resource (below).
@@ -68,6 +74,9 @@ API with your own name from your resource (below).
 | `remindOnJoin` | `true` | Tell players with an unclaimed reward to type the command. |
 | `joinDelaySeconds` | `30` | How long after joining the reminder is sent. |
 | `askToVoteOnJoin` | `false` | Also invite players who haven't voted today. |
+| `ui` | `true` | Open the vote card. `false` uses chat messages only. |
+| `serverName` | `""` | Shown in the card title ("Vote for ..."). Empty shows "this server". |
+| `reward` | `""` | What players get, shown in the card, e.g. `"500 coins and a vote crate"`. Text only; the actual reward is your event handler. |
 
 ## Server API
 
@@ -107,7 +116,8 @@ npm install
 npm run check   # typecheck and build
 ```
 
-`dist/server.js` is included in the repository, so a server needs no build step.
+The built files (`dist/` and `web/app.js`) are included in the repository, so a server needs no build step. The card
+is written in `web-src/`; open `web/index.html` in a browser to preview it with sample states.
 
 ## License
 

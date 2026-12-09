@@ -1,4 +1,3 @@
-"use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
@@ -31,12 +30,16 @@ var RESOURCE = "latchVotes";
 var API = "https://api.heylatch.app/public/v1/metrics/votes";
 var TAG = "[latchVotes]";
 var REWARD_EVENT = "latchVotes:reward";
+var NET = { open: "latchVotes:open", state: "latchVotes:state", action: "latchVotes:action" };
 var DEFAULTS = {
   command: "vote",
   voteUrl: "https://heylatch.app/metrics",
   remindOnJoin: true,
   joinDelaySeconds: 30,
-  askToVoteOnJoin: false
+  askToVoteOnJoin: false,
+  ui: true,
+  serverName: "",
+  reward: ""
 };
 var log = (text) => console.log(`${TAG} ${text}`);
 var warn = (text) => console.warn(`${TAG} ${text}`);
@@ -74,7 +77,10 @@ function loadConfig() {
       voteUrl: typeof raw.voteUrl === "string" && raw.voteUrl.startsWith("http") ? raw.voteUrl : DEFAULTS.voteUrl,
       remindOnJoin: raw.remindOnJoin !== false,
       joinDelaySeconds: Math.min(600, Math.max(0, Number(raw.joinDelaySeconds ?? DEFAULTS.joinDelaySeconds) || 0)),
-      askToVoteOnJoin: raw.askToVoteOnJoin === true
+      askToVoteOnJoin: raw.askToVoteOnJoin === true,
+      ui: raw.ui !== false,
+      serverName: typeof raw.serverName === "string" ? raw.serverName.trim().slice(0, 48) : "",
+      reward: typeof raw.reward === "string" ? raw.reward.trim().slice(0, 80) : ""
     };
   } catch (error) {
     warn(`config.json is not valid JSON, using defaults: ${errText(error)}`);
@@ -125,14 +131,114 @@ var until = (iso) => {
   const mins = Math.max(1, Math.round((Date.parse(iso) - Date.now()) / 6e4));
   return mins >= 60 ? `in ${Math.round(mins / 60)}h` : `in ${mins} min`;
 };
+var PAGE = `fw://resources/${(0, import_node_path.basename)(ROOT)}/web/index.html`;
+var send = (player, event, payload) => {
+  try {
+    player.emit(event, JSON.stringify(payload));
+  } catch {
+  }
+};
+var ago = (iso) => iso ? Math.max(0, Date.now() - Date.parse(iso)) : null;
+var left = (iso) => iso ? Math.max(0, Date.parse(iso) - Date.now()) : null;
+var cards = /* @__PURE__ */ new Map();
+var baseCard = (player) => ({
+  status: KEY ? "loading" : "off",
+  name: nameOf(player),
+  serverName: config.serverName,
+  voteUrl: config.voteUrl,
+  reward: config.reward,
+  command: config.command,
+  votedAgoMs: null,
+  nextVoteMs: null,
+  error: null,
+  busy: false
+});
+function update(player, patch) {
+  if (!cards.has(player.id)) return;
+  const card = { ...cards.get(player.id), ...patch };
+  cards.set(player.id, card);
+  send(player, NET.state, card);
+}
+function failText(error) {
+  const status = error instanceof VoteApiError ? error.status : 0;
+  if (status === 401) warn("Latch rejected LATCH_VOTE_KEY. Create a new key on your latchMetrics page.");
+  else warn(`Vote check failed: ${errText(error)}`);
+  return "Votes could not be checked right now. Try again in a minute.";
+}
 var busy = /* @__PURE__ */ new Set();
 var lastUse = /* @__PURE__ */ new Map();
-async function handleVote(player) {
-  if (!KEY) return tell(player, "Vote rewards are not set up on this server yet.");
+function take(player, gapMs) {
   const now = Date.now();
-  if (busy.has(player.id) || now - (lastUse.get(player.id) ?? 0) < 1e4) return;
+  if (busy.has(player.id) || now - (lastUse.get(player.id) ?? 0) < gapMs) return false;
   busy.add(player.id);
   lastUse.set(player.id, now);
+  return true;
+}
+async function refresh(player) {
+  if (!KEY) return update(player, { status: "off" });
+  if (!take(player, 3e3)) return;
+  const name = nameOf(player);
+  update(player, { name, busy: true, error: null });
+  try {
+    if (!name) throw new Error("Your in-game name could not be read. Try again in a moment.");
+    const s = await check(name);
+    update(player, {
+      status: !s.voted ? "vote" : s.claimed ? "claimed" : "ready",
+      votedAgoMs: ago(s.votedAt),
+      nextVoteMs: left(s.nextVoteAt),
+      busy: false
+    });
+  } catch (error) {
+    update(player, { status: "error", error: error instanceof VoteApiError ? failText(error) : errText(error), busy: false });
+  } finally {
+    busy.delete(player.id);
+  }
+}
+async function claimFor(player) {
+  if (!KEY) return update(player, { status: "off" });
+  if (!take(player, 1e3)) return;
+  const name = nameOf(player);
+  update(player, { busy: true, error: null });
+  try {
+    const result = await claim(name);
+    if (!result.claimed) {
+      busy.delete(player.id);
+      lastUse.delete(player.id);
+      return void refresh(player);
+    }
+    const event = { player, name, votedAt: result.votedAt ?? null };
+    log(`Vote reward for #${player.id} ${name}`);
+    void Events.emit(REWARD_EVENT, event);
+    const s = await check(name).catch(() => null);
+    update(player, { status: "rewarded", votedAgoMs: ago(result.votedAt), nextVoteMs: left(s?.nextVoteAt), busy: false });
+  } catch (error) {
+    update(player, { status: "error", error: failText(error), busy: false });
+  } finally {
+    busy.delete(player.id);
+  }
+}
+function openCard(player) {
+  const card = baseCard(player);
+  cards.set(player.id, card);
+  send(player, NET.open, { page: PAGE, state: card });
+  lastUse.delete(player.id);
+  void refresh(player);
+}
+Events.onClient(NET.action, (player, raw) => {
+  if (!isPlayer(player) || !cards.has(player.id)) return;
+  let action = "";
+  try {
+    const msg = typeof raw === "string" ? JSON.parse(raw) : raw;
+    action = String(msg?.action ?? "");
+  } catch {
+  }
+  if (action === "check") void refresh(player);
+  else if (action === "claim") void claimFor(player);
+  else if (action === "close") cards.delete(player.id);
+});
+async function chatVote(player) {
+  if (!KEY) return tell(player, "Vote rewards are not set up on this server yet.");
+  if (!take(player, 1e4)) return;
   const name = nameOf(player);
   try {
     if (!name) return tell(player, "Your in-game name could not be read. Try again in a moment.");
@@ -150,10 +256,7 @@ async function handleVote(player) {
     void Events.emit(REWARD_EVENT, event);
     tell(player, "Thanks for voting. Your reward is on its way.");
   } catch (error) {
-    const status = error instanceof VoteApiError ? error.status : 0;
-    if (status === 401) warn("Latch rejected LATCH_VOTE_KEY. Create a new key on your latchMetrics page.");
-    else warn(`Vote check failed for #${player.id}: ${errText(error)}`);
-    tell(player, "Votes could not be checked right now. Try again in a minute.");
+    tell(player, failText(error));
   } finally {
     busy.delete(player.id);
   }
@@ -161,7 +264,8 @@ async function handleVote(player) {
 Events.on("chatCommand", (...args) => {
   const [player, , command] = args;
   if (!isPlayer(player) || String(command).toLowerCase() !== config.command) return;
-  void handleVote(player);
+  if (config.ui) openCard(player);
+  else void chatVote(player);
 });
 Events.on("playerConnect", (...args) => {
   const [player] = args;
@@ -182,6 +286,7 @@ Events.on("playerDisconnected", (...args) => {
   if (!isPlayer(player)) return;
   busy.delete(player.id);
   lastUse.delete(player.id);
+  cards.delete(player.id);
 });
 Events.on("consoleCommand", (...args) => {
   const [command, rest] = args;
@@ -194,7 +299,7 @@ Events.on("consoleCommand", (...args) => {
 Exports.register("check", (name) => check(String(name)));
 Exports.register("claim", (name) => claim(String(name)));
 Exports.register("voteUrl", () => config.voteUrl);
-log(`Ready. Players type /${config.command}; rewards fire the "${REWARD_EVENT}" event.`);
+log(`Ready. Players type /${config.command}${config.ui ? " to open the vote card" : ""}; rewards fire the "${REWARD_EVENT}" event.`);
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   REWARD_EVENT,
