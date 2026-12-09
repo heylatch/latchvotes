@@ -1,0 +1,7 @@
+{
+  "command": "vote",
+  "voteUrl": "https://heylatch.app/metrics/your-server",
+  "remindOnJoin": true,
+  "joinDelaySeconds": 30,
+  "askToVoteOnJoin": false
+}

@@ -1,0 +1,33 @@
+{
+  "name": "latchVotes",
+  "version": "1.0.0",
+  "description": "Vote rewards for Arcane MP servers listed on latchMetrics: players vote at heylatch.app/metrics, type /vote in game and get a reward from your own scripts.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/heylatch/latchvotes"
+  },
+  "private": true,
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc -p tsconfig.json",
+    "check": "npm run typecheck && npm run build"
+  },
+  "devDependencies": {
+    "@hogwartsmp/types": "1.16.3",
+    "@types/node": "^22.20.7",
+    "esbuild": "0.25.12",
+    "typescript": "5.9.3"
+  },
+  "mafiahub": {
+    "serverScripts": [
+      "dist/server.js"
+    ],
+    "exports": [
+      "check",
+      "claim",
+      "voteUrl"
+    ],
+    "errorBehavior": "continue"
+  }
+}
